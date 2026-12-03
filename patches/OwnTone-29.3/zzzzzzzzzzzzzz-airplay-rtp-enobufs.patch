@@ -1,0 +1,64 @@
+--- a/src/outputs/airplay.c
++++ b/src/outputs/airplay.c
+@@ -307,6 +307,7 @@
+   gcry_cipher_hd_t packet_cipher_hd;
+ 
+   int server_fd;
++  bool rtp_send_buffer_full;
+ 
+   struct airplay_service *timing_svc;
+   struct airplay_service *control_svc;
+@@ -1968,6 +1969,7 @@
+   uint8_t *buf;
+   size_t buf_len;
+   ssize_t sent;
++  int send_error;
+   int ret;
+ 
+   if (!session)
+@@ -1978,21 +1980,31 @@
+       ret = packet_encrypt(&buf, &buf_len, pkt, session);
+       if (ret < 0)
+ 	return -1;
+-
+-      sent = send(session->server_fd, buf, buf_len, 0);
+-      free(buf);
+     }
+   else
+     {
+       buf = pkt->data;
+       buf_len = pkt->data_len;
+-      sent = send(session->server_fd, buf, buf_len, 0);
+     }
+ 
++  sent = send(session->server_fd, buf, buf_len, 0);
++  send_error = errno;
++  if (session->supports_encryption)
++    free(buf);
++
+   if (sent < 0)
+     {
+-      DPRINTF(E_LOG, L_AIRPLAY, "Send error for '%s': %s\n", session->devname, strerror(errno));
++      // A single datagram can be dropped under transient socket buffer pressure.
++      // Keep the RTP session running unless the next send also fails.
++      if (send_error == ENOBUFS && !session->rtp_send_buffer_full)
++        {
++          session->rtp_send_buffer_full = true;
++          DPRINTF(E_WARN, L_AIRPLAY, "Skipping one RTP send for '%s' after ENOBUFS; keeping AirPlay session\n", session->devname);
++          return -1;
++        }
+ 
++      DPRINTF(E_LOG, L_AIRPLAY, "Send error for '%s': %s\n", session->devname, strerror(send_error));
++
+       // Can't free it right away, it would make the ->next in the calling
+       // master_session and session loops invalid
+       deferred_session_failure(session);
+@@ -2004,6 +2016,8 @@
+       return -1;
+     }
+ 
++  session->rtp_send_buffer_full = false;
++
+ /*
+   DPRINTF(E_DBG, L_AIRPLAY, "RTP PACKET seqnum %u, rtptime %u, payload 0x%x, pktbuf_s %zu\n",
+     session->master_session->rtp_session->seqnum,

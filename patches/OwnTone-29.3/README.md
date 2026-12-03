@@ -106,6 +106,14 @@ Use `./Scripts/build-owntone-runtime.sh --fresh --emit-source-archive` so the
 new patch set and corresponding source are included together. The script
 rejects reuse of an OwnTone build with a different or unknown patch set.
 
+`zzzzzzzzzzzzzz-airplay-rtp-enobufs.patch`
+
+Keeps the AirPlay 2 session running after a single RTP socket send failure
+with `ENOBUFS`. A successful send resets the allowance for that receiver.
+A second `ENOBUFS` without a successful send triggers the existing AirPlay
+failure and reconnection handling. Other socket errors continue to use that
+handling immediately.
+
 Apply from the OwnTone source root:
 
 ```sh
